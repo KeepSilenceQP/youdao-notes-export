@@ -1,0 +1,24 @@
+# Runtime outputs
+runs/
+logs/
+screenshots/
+exports/
+*.log
+config.resolved.*
+PAUSED.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local/private config
+export_config.yaml
+*.local.yaml
+*.local.json
+.browser-profile/
+
+# Backups / editor
+*.bak*
+.DS_Store

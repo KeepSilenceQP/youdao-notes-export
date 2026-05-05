@@ -1,0 +1,72 @@
+# Example config for youdao-notes-export
+#
+# Dependency model:
+# - This package checks dependencies but does not install them automatically.
+# - Install Python packages/CLI yourself, then point the runner at them using this
+#   config file or the matching YOUDAO_EXPORT_* environment variables.
+#
+# Environment variable overrides:
+# - YOUDAO_EXPORT_PYTHON_BIN
+# - YOUDAO_EXPORT_CLI
+# - YOUDAO_EXPORT_OUTPUT_ROOT
+# - YOUDAO_EXPORT_BROWSER_PROFILE_DIR
+# - YOUDAO_EXPORT_BATCH_SIZE
+# - YOUDAO_EXPORT_INVENTORY_MAX_ATTEMPTS
+# - YOUDAO_EXPORT_INVENTORY_RETRY_DELAY_SECONDS
+# - YOUDAO_EXPORT_INVENTORY_HEARTBEAT_SECONDS
+
+python_bin: python3
+cli_path: youdaonote
+output_root: ./runs
+browser_profile_dir: ~/.youdao-notes-export/browser-profile
+batch_size: 10
+
+# Inventory is read-only and intentionally simple: failed partial runs are discarded
+# and retried from the cloud root rather than resumed page-by-page.
+inventory_max_attempts: 3
+inventory_retry_delay_seconds: 30
+inventory_heartbeat_seconds: 600
+
+# Optional host-agent delivery sink for long-run progress supervision.
+# Channel-neutral contract: the command receives a compact summary on stdin and
+# exits 0 only after the host platform/agent accepted the user-visible message.
+# Keep platform credentials in the host agent, not in this config when possible.
+# Can also be provided by env: YOUDAO_EXPORT_DELIVERY_COMMAND,
+# AGENT_DELIVERY_COMMAND, or HERMES_DELIVERY_COMMAND.
+delivery_command:
+# If true, the supervisor fails closed before launching/polling long tasks when
+# no delivery sink is configured. Use true for user-visible notification tests.
+delivery_required: false
+
+# Defaults are safe. Cloud mutations require CLI flag --allow-cloud-mutation.
+allow_cloud_mutation: false
+
+# Policy skips. Sensitive note bodies are not read/exported by default.
+sensitive_keywords:
+  - 密码
+  - 口令
+  - 账号
+  - 账户
+  - 帐号
+  - 身份证
+  - 银行卡
+  - token
+  - secret
+  - credential
+  - password
+  - passwd
+
+attachment_extensions:
+  - .pdf
+  - .doc
+  - .docx
+  - .jpg
+  - .jpeg
+  - .png
+  - .zip
+  - .xlsx
+  - .pptx
+
+heartbeat:
+  every_groups: 1
+  every_seconds: 600
