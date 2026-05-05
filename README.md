@@ -1,5 +1,7 @@
 # Youdao Notes Export
 
+[中文说明](README.zh-CN.md)
+
 A portable Hermes skill + script package for exporting Youdao Cloud Notes into local files, metadata, ledgers, progress records, and audit reports.
 
 This package focuses on **Youdao Cloud Notes → local export artifacts**. It does not write to gbrain or any downstream knowledge base by itself.
