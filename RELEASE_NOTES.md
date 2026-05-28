@@ -14,6 +14,13 @@ Verified capabilities:
 - visible Playwright persistent-profile workflow for controlled legacy `.note` upgrade fixtures;
 - final audit and evidence fields for converted notes.
 
+Unreleased hardening after v0.1.0-rc:
+
+- scoped inventory now preserves the atomic `inventory.tmp.jsonl` -> `inventory.jsonl` contract even when a search matches zero notes;
+- supervisor delivery docs now require one delivery attempt per `group-complete` and distinguish stdout/log observation from real user-visible delivery;
+- added `scripts/verify_supervisor_contract.py` for no-cloud verification of child stdout consumption, progress polling, sink success/failure records, env/config discovery, and delivery-required fail-closed behavior;
+- added `scripts/local_outbox_delivery_sink.py` as a local/CI sink fixture. It verifies the sink contract only and is not evidence of real platform delivery.
+
 Known limitations:
 
 - requires a separately installed and configured `youdaonote` CLI;

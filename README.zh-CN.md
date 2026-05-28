@@ -63,6 +63,8 @@ runner/checker 不会静默执行以下行为：
 | inventory 重试次数 | `inventory_max_attempts` | `YOUDAO_EXPORT_INVENTORY_MAX_ATTEMPTS` | `3` |
 | inventory 重试间隔 | `inventory_retry_delay_seconds` | `YOUDAO_EXPORT_INVENTORY_RETRY_DELAY_SECONDS` | `30` |
 | inventory heartbeat 间隔 | `inventory_heartbeat_seconds` | `YOUDAO_EXPORT_INVENTORY_HEARTBEAT_SECONDS` | `600` |
+| host 投递命令 | `delivery_command` | `YOUDAO_EXPORT_DELIVERY_COMMAND` / `AGENT_DELIVERY_COMMAND` / `HERMES_DELIVERY_COMMAND` | 未设置 |
+| 是否要求投递 sink | `delivery_required` | `YOUDAO_EXPORT_DELIVERY_REQUIRED` / `AGENT_DELIVERY_REQUIRED` / `HERMES_DELIVERY_REQUIRED` | `false` |
 
 ## 安装依赖
 
@@ -183,6 +185,7 @@ runner 健康检查：
 ```bash
 python3 scripts/youdao_export_all.py health --config export_config.yaml --dry-run
 python3 scripts/youdao_export_all.py health --config export_config.yaml
+python3 scripts/verify_supervisor_contract.py
 ```
 
 `--dry-run` 不启动 Playwright 浏览器；非 dry-run 会验证所配置 Python 中 Playwright 可导入且 Chromium 可启动。
@@ -317,6 +320,20 @@ export AGENT_DELIVERY_REQUIRED=true
 
 如果 host 通道有限流，host sink 应该做 pacing/retry/backoff，但仍保留“一组一次投递尝试”的语义，并把失败写入 `agent_delivery_log.jsonl`。
 
+本地或 CI 契约测试可以使用 `scripts/local_outbox_delivery_sink.py` 作为假 host sink：
+
+```bash
+export AGENT_DELIVERY_COMMAND="python3 scripts/local_outbox_delivery_sink.py --outbox /tmp/youdao_delivery_outbox.jsonl"
+python3 scripts/agent_heartbeat_consumer_example.py \
+  --delivery-log runs/<run_id>/agent_delivery_log.jsonl \
+  -- \
+  python3 scripts/youdao_export_all.py run-groups \
+    --config export_config.yaml \
+    --run-dir runs/<run_id>
+```
+
+这只能证明 supervisor 能调用 sink 并记录 `delivered=true`，不能证明真实用户可见通道收到了消息。
+
 推荐 host-agent 流程：
 
 ```bash
@@ -346,6 +363,14 @@ python3 scripts/agent_heartbeat_consumer_example.py \
 - 失败必须记录错误和 fallback。
 
 stdout/log heartbeat 是必要信号，但不能单独算“用户收到通知”。
+
+修改 supervisor/delivery 行为后必须运行：
+
+```bash
+python3 scripts/verify_supervisor_contract.py
+```
+
+该探针只在 `/tmp` 下创建临时文件，不访问有道云笔记；它会验证前台子进程 stdout 消费、`progress.json` 轮询、stdout-only `delivered=false`、sink 成功/失败记录、env/config sink 发现、`--check-delivery` 和 delivery-required fail-closed 行为。
 
 ## 输出目录
 

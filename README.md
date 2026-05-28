@@ -63,6 +63,8 @@ Supported portable environment variables:
 | Inventory retry attempts | `inventory_max_attempts` | `YOUDAO_EXPORT_INVENTORY_MAX_ATTEMPTS` | `3` |
 | Inventory retry delay seconds | `inventory_retry_delay_seconds` | `YOUDAO_EXPORT_INVENTORY_RETRY_DELAY_SECONDS` | `30` |
 | Inventory heartbeat seconds | `inventory_heartbeat_seconds` | `YOUDAO_EXPORT_INVENTORY_HEARTBEAT_SECONDS` | `600` |
+| Host delivery command | `delivery_command` | `YOUDAO_EXPORT_DELIVERY_COMMAND` / `AGENT_DELIVERY_COMMAND` / `HERMES_DELIVERY_COMMAND` | unset |
+| Require delivery sink | `delivery_required` | `YOUDAO_EXPORT_DELIVERY_REQUIRED` / `AGENT_DELIVERY_REQUIRED` / `HERMES_DELIVERY_REQUIRED` | `false` |
 
 ## Install dependencies explicitly
 
@@ -268,6 +270,20 @@ python3 scripts/youdao_progress_watch.py --run-dir runs/<run_id>
 
 Release/user-visible sync is not satisfied by log heartbeat alone. The calling agent must prove that heartbeat summaries reached the user channel, or record a delivery failure and fallback path.
 
+For local or CI contract tests, `scripts/local_outbox_delivery_sink.py` can act as a fake host sink:
+
+```bash
+export AGENT_DELIVERY_COMMAND="python3 scripts/local_outbox_delivery_sink.py --outbox /tmp/youdao_delivery_outbox.jsonl"
+python3 scripts/agent_heartbeat_consumer_example.py \
+  --delivery-log runs/<run_id>/agent_delivery_log.jsonl \
+  -- \
+  python3 scripts/youdao_export_all.py run-groups \
+    --config export_config.yaml \
+    --run-dir runs/<run_id>
+```
+
+This only proves that the supervisor can call a sink and record `delivered=true`; it does not prove that a real user-visible channel received the message.
+
 Cleanup and audit:
 
 ```bash
@@ -320,6 +336,7 @@ python3 scripts/check_env.py --config export_config.yaml
 python3 scripts/check_env.py --config export_config.yaml
 python3 scripts/youdao_export_all.py health --config export_config.yaml --dry-run
 python3 scripts/youdao_export_all.py health --config export_config.yaml
+python3 scripts/verify_supervisor_contract.py
 
 # 6. Ask user to log in through visible browser profile if legacy upgrade is needed
 python3 scripts/youdao_export_all.py browser-login --config export_config.yaml
@@ -391,6 +408,14 @@ Forward immediately on:
 A release or third-party-agent validation is incomplete unless `agent_delivery_log.jsonl` contains `delivered=true` entries from a real host delivery sink for at least inventory/plan completion when applicable, every `group-complete`, `run-groups-complete`, and `audit-complete`; or contains explicit `delivered=false` failure records plus a documented fallback action. Default stdout output records `delivered=false` unless `--stdout-is-delivery` is explicitly used for a local CLI user who is directly watching the terminal.
 
 Do not hold the active chat turn open with long blocking waits just to watch progress. Prefer background process + short polls/watcher/cron/gateway delivery.
+
+After changing supervisor/delivery behavior, run:
+
+```bash
+python3 scripts/verify_supervisor_contract.py
+```
+
+The probe creates only temporary files under `/tmp` and verifies foreground child stdout consumption, `progress.json` polling, stdout-only `delivered=false`, sink success/failure records, environment/config sink discovery, `--check-delivery`, and delivery-required fail-closed behavior.
 
 ## Browser workflow
 

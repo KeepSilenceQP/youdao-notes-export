@@ -239,6 +239,15 @@ Use `python3 scripts/agent_heartbeat_consumer_example.py --config export_config.
 
 Host command contract: receive one compact summary on stdin; exit 0 only after the host platform/agent accepted/sent the message; exit non-zero with an error reason when delivery failed. Real platform delivery is owned by the host agent and cannot be universally verified by this public skill.
 
+### Per-group notification rule
+
+For long `run-groups` jobs, every `group-complete` event must trigger one delivery attempt. Do not silently merge multiple completed groups into one user-visible update. If the host channel rate-limits messages, the host sink should pace/retry/back off while preserving the one-group-one-attempt semantics and recording failures in `agent_delivery_log.jsonl`. A notification validation is not complete unless a real host sink has been attached and expected `group-complete` records are `delivered=true`.
+
+When testing this class of skill, validate both layers:
+
+1. **Skill progress layer**: runner/group files and `agent_delivery_log.jsonl` record each group independently.
+2. **Host-agent delivery layer**: an external AI agent or host bridge reads the README/SKILL contract, provides `AGENT_DELIVERY_COMMAND`/`--sink-command`, and proves user-visible delivery by successful host-sink exit codes. Local file/outbox sinks may be useful as unit probes, but they are not evidence that a user received progress messages.
+
 ## CLI rules
 
 Use the verified high-level CLI for normal operations:
@@ -271,6 +280,8 @@ Keep inventory intentionally simple. In practice this phase has few edge cases, 
 Only pause inventory for issues the user must fix, such as login/session expiry, missing CLI/configuration, unwritable local output, or repeated clean retries that fail in the same phase. Do not ask the user to handle transient network/service/page errors that can be self-closed by a clean retry.
 
 For full exports, recursive inventory is the default. For controlled validation runs, keep the same runner chain but scope the `inventory` phase instead of hand-writing groups. Use `--search-keyword <keyword>` plus `--title-regex <full-match-regex>` to collect only the prepared fixture notes, then continue with `plan-groups -> run-groups -> audit`. This avoids full-account traversal timeouts while still testing the package path end-to-end.
+
+Zero-result scoped inventory is a valid no-mutation smoke path and must exit cleanly. If a runner writes only `inventory.tmp.jsonl` on success and then renames it, ensure the zero-result case still creates an empty tmp file before rename; otherwise a harmless no-match smoke can fail with `FileNotFoundError: inventory.tmp.jsonl -> inventory.jsonl`. Classify that as a runner boundary bug, not a browser or Playwright migration failure.
 
 Important pitfall: a broad `youdaonote search <keyword>` result can be incomplete even when exact fixture titles exist. If expected-count validation fails and the user says the missing documents are present, do not conclude they are absent. Run exact-title searches such as `youdaonote search 'test3.note'`, and when the fixture parent folder is known, prefer `youdaonote list -f <parentId>` as the authoritative read-only source because it verifies all sibling fixture names and provides the parentId needed by browser upgrade. Only proceed to mutation after the corrected inventory count equals the expected count. See `references/scoped-search-parent-list-fallback-2026-05-05.md`.
 
@@ -393,6 +404,7 @@ Before claiming this skill/script package is GitHub-ready or install-and-use, ve
 - A small end-to-end dry-run and at least one controlled legacy-note upgrade sample have been run after packaging changes.
 - Runner stdout/log heartbeat has been verified, not just `progress.json`: run-groups start, item/group completion, run completion, cleanup completion, and audit completion should each emit single-line JSON heartbeat events that a calling agent can consume.
 - User-visible heartbeat delivery has been verified through `scripts/agent_heartbeat_consumer_example.py --sink-command <host-deliver-command> --delivery-log ...` or an equivalent host-agent consumer: every `group-complete`, `run-groups-complete`, `audit-complete`, pause/error, and process exit must appear in `agent_delivery_log.jsonl` or the host delivery record with `delivered=true`; stdout-only records are observation-only and not sufficient for chat/agent platforms.
+- After changing supervisor/delivery behavior, run the no-cloud probe `python3 scripts/verify_supervisor_contract.py`; it must prove child-stdout and progress-polling modes, stdout-only `delivered=false`, sink success `delivered=true`, sink failure `delivered=false` with error, env/config sink discovery, `--check-delivery`, and `delivery_required` fail-closed before child launch.
 - The final audit must prove that any remaining non-exported items are policy skips or source-note problems, not runner omissions.
 
 ## Final audit checklist
@@ -441,6 +453,7 @@ python3 scripts/youdao_export_all.py inventory --config export_config.yaml
 python3 scripts/youdao_export_all.py inventory --config export_config.yaml --run-id <run_id> --search-keyword test --title-regex 'test([1-9]|10|11)\.note'
 python3 scripts/youdao_export_all.py plan-groups --config export_config.yaml --run-dir runs/<run_id> --batch-size 10
 python3 scripts/agent_heartbeat_consumer_example.py \
+  --sink-command <host-deliver-command> \
   --delivery-log runs/<run_id>/agent_delivery_log.jsonl \
   -- \
   python3 scripts/youdao_export_all.py run-groups \
@@ -488,7 +501,9 @@ PY
 - `scripts/youdao_export_all.py` — unified orchestration entry.
 - `scripts/youdao_browser_upgrade.py` — verified visible Playwright upgrade engine derived from the practiced conversion runner.
 - `scripts/youdao_progress_watch.py` — compact heartbeat/progress reader.
-- `scripts/agent_heartbeat_consumer_example.py` — channel-neutral example wrapper that consumes runner JSONL heartbeat and prints compact summaries; host agents can replace the print sink with WeChat/Telegram/Slack/etc. delivery without putting platform credentials in the skill.
+- `scripts/agent_heartbeat_consumer_example.py` — channel-neutral supervisor wrapper that can either consume runner JSONL heartbeat from a foreground child process or poll an existing run's `progress.json` via `--poll-progress`; it can call a real host delivery sink via `--sink-command`, records `delivered=true/false` in `agent_delivery_log.jsonl`, and treats default stdout output as observation-only rather than chat/user delivery evidence.
+- `scripts/local_outbox_delivery_sink.py` — local JSONL outbox sink for contract tests and demos. It proves sink invocation, not real user-visible delivery.
+- `scripts/verify_supervisor_contract.py` — no-cloud deterministic probe for the supervisor/delivery-discovery contract; verifies child stdout consumption, progress.json polling, stdout-only `delivered=false`, sink success `delivered=true`, sink failure recording, env/config sink discovery, `--check-delivery`, and `delivery_required` fail-closed before child launch.
 
 ## Publish-ready host notification contract
 
