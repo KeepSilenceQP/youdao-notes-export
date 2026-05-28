@@ -17,7 +17,7 @@ from typing import Any, Dict, Optional
 DEFAULTS = {
     "python_bin": "python3",
     "cli_path": "youdaonote",
-    "output_root": "./runs",
+    "output_root": "~/.youdao-notes-export/runs",
     "browser_profile_dir": "~/.youdao-notes-export/browser-profile",
     "batch_size": 10,
     "inventory_max_attempts": 3,

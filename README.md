@@ -1,7 +1,5 @@
 # Youdao Notes Export
 
-[中文说明](README.zh-CN.md)
-
 A portable Hermes skill + script package for exporting Youdao Cloud Notes into local files, metadata, ledgers, progress records, and audit reports.
 
 This package focuses on **Youdao Cloud Notes → local export artifacts**. It does not write to gbrain or any downstream knowledge base by itself.
@@ -48,7 +46,7 @@ Required runtime capabilities:
 Configuration precedence:
 
 ```text
-defaults < export_config.yaml < YOUDAO_EXPORT_* environment variables
+defaults < local config file < YOUDAO_EXPORT_* environment variables
 ```
 
 Supported portable environment variables:
@@ -57,14 +55,12 @@ Supported portable environment variables:
 | --- | --- | --- | --- |
 | Python interpreter for runner/browser automation | `python_bin` | `YOUDAO_EXPORT_PYTHON_BIN` | `python3` |
 | Youdao CLI command/path | `cli_path` | `YOUDAO_EXPORT_CLI` | `youdaonote` |
-| Local run output root | `output_root` | `YOUDAO_EXPORT_OUTPUT_ROOT` | `./runs` |
+| Local run output root | `output_root` | `YOUDAO_EXPORT_OUTPUT_ROOT` | `~/.youdao-notes-export/runs` |
 | Persistent browser profile directory | `browser_profile_dir` | `YOUDAO_EXPORT_BROWSER_PROFILE_DIR` | `~/.youdao-notes-export/browser-profile` |
 | Group size | `batch_size` | `YOUDAO_EXPORT_BATCH_SIZE` | `10` |
 | Inventory retry attempts | `inventory_max_attempts` | `YOUDAO_EXPORT_INVENTORY_MAX_ATTEMPTS` | `3` |
 | Inventory retry delay seconds | `inventory_retry_delay_seconds` | `YOUDAO_EXPORT_INVENTORY_RETRY_DELAY_SECONDS` | `30` |
 | Inventory heartbeat seconds | `inventory_heartbeat_seconds` | `YOUDAO_EXPORT_INVENTORY_HEARTBEAT_SECONDS` | `600` |
-| Host delivery command | `delivery_command` | `YOUDAO_EXPORT_DELIVERY_COMMAND` / `AGENT_DELIVERY_COMMAND` / `HERMES_DELIVERY_COMMAND` | unset |
-| Require delivery sink | `delivery_required` | `YOUDAO_EXPORT_DELIVERY_REQUIRED` / `AGENT_DELIVERY_REQUIRED` / `HERMES_DELIVERY_REQUIRED` | `false` |
 
 ## Install dependencies explicitly
 
@@ -148,10 +144,12 @@ Do not print CLI config files, auth tokens, cookies, or credentials in logs.
 
 ## Configure
 
-Create a local config from the template:
+Create a local config from the template. Keep local configuration outside the skill package:
 
 ```bash
-cp templates/export_config.example.yaml export_config.yaml
+mkdir -p ~/.config/youdao-notes-export
+cp templates/export_config.example.yaml ~/.config/youdao-notes-export/export_config.yaml
+export YOUDAO_EXPORT_CONFIG="$HOME/.config/youdao-notes-export/export_config.yaml"
 ```
 
 Minimal example:
@@ -159,7 +157,7 @@ Minimal example:
 ```yaml
 python_bin: python3
 cli_path: youdaonote
-output_root: ./runs
+output_root: ~/.youdao-notes-export/runs
 browser_profile_dir: ~/.youdao-notes-export/browser-profile
 batch_size: 10
 allow_cloud_mutation: false
@@ -173,7 +171,7 @@ Equivalent temporary environment override example:
 ```bash
 export YOUDAO_EXPORT_PYTHON_BIN=python3
 export YOUDAO_EXPORT_CLI=/path/to/youdaonote
-export YOUDAO_EXPORT_OUTPUT_ROOT=./runs
+export YOUDAO_EXPORT_OUTPUT_ROOT="$HOME/.youdao-notes-export/runs"
 export YOUDAO_EXPORT_BROWSER_PROFILE_DIR="$HOME/.youdao-notes-export/browser-profile"
 export YOUDAO_EXPORT_BATCH_SIZE=10
 ```
@@ -185,7 +183,7 @@ Prefer command-level temporary env/config for portability. Writing to shell star
 Run the portable checker first:
 
 ```bash
-python3 scripts/check_env.py --config export_config.yaml
+python3 scripts/check_env.py --config "$YOUDAO_EXPORT_CONFIG"
 ```
 
 The checker outputs JSON and only reports status/hints. It does not install anything.
@@ -202,14 +200,14 @@ Expected success shape:
 Optional remote CLI check:
 
 ```bash
-python3 scripts/check_env.py --config export_config.yaml --remote
+python3 scripts/check_env.py --config "$YOUDAO_EXPORT_CONFIG" --remote
 ```
 
 Run the runner health check:
 
 ```bash
-python3 scripts/youdao_export_all.py health --config export_config.yaml --dry-run
-python3 scripts/youdao_export_all.py health --config export_config.yaml
+python3 scripts/youdao_export_all.py health --config "$YOUDAO_EXPORT_CONFIG" --dry-run
+python3 scripts/youdao_export_all.py health --config "$YOUDAO_EXPORT_CONFIG"
 ```
 
 `--dry-run` skips Playwright browser launch. Non-dry-run verifies that Playwright imports and Chromium launches in the configured `python_bin` interpreter.
@@ -219,7 +217,7 @@ python3 scripts/youdao_export_all.py health --config export_config.yaml
 Legacy `.note` upgrade uses a visible persistent Playwright profile. The user must log in once:
 
 ```bash
-python3 scripts/youdao_export_all.py browser-login --config export_config.yaml
+python3 scripts/youdao_export_all.py browser-login --config "$YOUDAO_EXPORT_CONFIG"
 ```
 
 A browser window opens. The user scans/finishes Youdao login. The profile is stored under `browser_profile_dir` and reused by later runs.
@@ -231,8 +229,8 @@ If a later run reaches a login page, the runner pauses the whole mutation phase 
 Read-only discovery and planning:
 
 ```bash
-python3 scripts/youdao_export_all.py inventory --config export_config.yaml --run-id <run_id>
-python3 scripts/youdao_export_all.py plan-groups --config export_config.yaml --run-dir runs/<run_id> --batch-size 10
+python3 scripts/youdao_export_all.py inventory --config "$YOUDAO_EXPORT_CONFIG" --run-id <run_id>
+python3 scripts/youdao_export_all.py plan-groups --config "$YOUDAO_EXPORT_CONFIG" --run-dir ~/.youdao-notes-export/runs/<run_id> --batch-size 10
 ```
 
 Run groups through the heartbeat consumer wrapper. AI agents should not run long `run-groups` jobs directly unless they implement an equivalent stdout/progress consumer and **real user-visible delivery sink**. Printing to stdout is only local observation and must not be counted as user delivery for chat/agent platforms.
@@ -242,11 +240,11 @@ Read-only mode first when possible:
 ```bash
 python3 scripts/agent_heartbeat_consumer_example.py \
   --sink-command '<host-agent-deliver-command>' \
-  --delivery-log runs/<run_id>/agent_delivery_log.jsonl \
+  --delivery-log ~/.youdao-notes-export/runs/<run_id>/agent_delivery_log.jsonl \
   -- \
   python3 scripts/youdao_export_all.py run-groups \
-    --config export_config.yaml \
-    --run-dir runs/<run_id>
+    --config "$YOUDAO_EXPORT_CONFIG" \
+    --run-dir ~/.youdao-notes-export/runs/<run_id>
 ```
 
 Cloud mutation only after explicit user approval:
@@ -254,41 +252,27 @@ Cloud mutation only after explicit user approval:
 ```bash
 python3 scripts/agent_heartbeat_consumer_example.py \
   --sink-command '<host-agent-deliver-command>' \
-  --delivery-log runs/<run_id>/agent_delivery_log.jsonl \
+  --delivery-log ~/.youdao-notes-export/runs/<run_id>/agent_delivery_log.jsonl \
   -- \
   python3 scripts/youdao_export_all.py run-groups \
-    --config export_config.yaml \
-    --run-dir runs/<run_id> \
+    --config "$YOUDAO_EXPORT_CONFIG" \
+    --run-dir ~/.youdao-notes-export/runs/<run_id> \
     --allow-cloud-mutation
 ```
 
 Optional local progress inspection:
 
 ```bash
-python3 scripts/youdao_progress_watch.py --run-dir runs/<run_id>
+python3 scripts/youdao_progress_watch.py --run-dir ~/.youdao-notes-export/runs/<run_id>
 ```
 
 Release/user-visible sync is not satisfied by log heartbeat alone. The calling agent must prove that heartbeat summaries reached the user channel, or record a delivery failure and fallback path.
 
-For local or CI contract tests, `scripts/local_outbox_delivery_sink.py` can act as a fake host sink:
-
-```bash
-export AGENT_DELIVERY_COMMAND="python3 scripts/local_outbox_delivery_sink.py --outbox /tmp/youdao_delivery_outbox.jsonl"
-python3 scripts/agent_heartbeat_consumer_example.py \
-  --delivery-log runs/<run_id>/agent_delivery_log.jsonl \
-  -- \
-  python3 scripts/youdao_export_all.py run-groups \
-    --config export_config.yaml \
-    --run-dir runs/<run_id>
-```
-
-This only proves that the supervisor can call a sink and record `delivered=true`; it does not prove that a real user-visible channel received the message.
-
 Cleanup and audit:
 
 ```bash
-python3 scripts/youdao_export_all.py cleanup-renames --config export_config.yaml --run-dir runs/<run_id> --allow-cloud-mutation
-python3 scripts/youdao_export_all.py audit --config export_config.yaml --run-dir runs/<run_id>
+python3 scripts/youdao_export_all.py cleanup-renames --config "$YOUDAO_EXPORT_CONFIG" --run-dir ~/.youdao-notes-export/runs/<run_id> --allow-cloud-mutation
+python3 scripts/youdao_export_all.py audit --config "$YOUDAO_EXPORT_CONFIG" --run-dir ~/.youdao-notes-export/runs/<run_id>
 ```
 
 Cloud mutation is disabled unless `--allow-cloud-mutation` is provided.
@@ -318,10 +302,12 @@ Use this as the default machine-executable checklist:
 
 ```bash
 # 1. Create local config
-cp templates/export_config.example.yaml export_config.yaml
+mkdir -p ~/.config/youdao-notes-export
+cp templates/export_config.example.yaml ~/.config/youdao-notes-export/export_config.yaml
+export YOUDAO_EXPORT_CONFIG="$HOME/.config/youdao-notes-export/export_config.yaml"
 
 # 2. Check current dependency state; no installation is performed
-python3 scripts/check_env.py --config export_config.yaml
+python3 scripts/check_env.py --config "$YOUDAO_EXPORT_CONFIG"
 
 # 3. If Playwright is missing, ask user approval, then install explicitly
 <python_bin> -m pip install playwright
@@ -333,40 +319,39 @@ python3 scripts/check_env.py --config export_config.yaml
 #    - YOUDAO_EXPORT_CLI=/absolute/path/to/youdaonote
 
 # 5. Verify after dependencies/config are ready
-python3 scripts/check_env.py --config export_config.yaml
-python3 scripts/youdao_export_all.py health --config export_config.yaml --dry-run
-python3 scripts/youdao_export_all.py health --config export_config.yaml
-python3 scripts/verify_supervisor_contract.py
+python3 scripts/check_env.py --config "$YOUDAO_EXPORT_CONFIG"
+python3 scripts/youdao_export_all.py health --config "$YOUDAO_EXPORT_CONFIG" --dry-run
+python3 scripts/youdao_export_all.py health --config "$YOUDAO_EXPORT_CONFIG"
 
 # 6. Ask user to log in through visible browser profile if legacy upgrade is needed
-python3 scripts/youdao_export_all.py browser-login --config export_config.yaml
+python3 scripts/youdao_export_all.py browser-login --config "$YOUDAO_EXPORT_CONFIG"
 
 # 7. Run read-only inventory and planning
-python3 scripts/youdao_export_all.py inventory --config export_config.yaml --run-id <run_id>
-python3 scripts/youdao_export_all.py plan-groups --config export_config.yaml --run-dir runs/<run_id> --batch-size <N>
+python3 scripts/youdao_export_all.py inventory --config "$YOUDAO_EXPORT_CONFIG" --run-id <run_id>
+python3 scripts/youdao_export_all.py plan-groups --config "$YOUDAO_EXPORT_CONFIG" --run-dir ~/.youdao-notes-export/runs/<run_id> --batch-size <N>
 
 # 8. Run mutation only with explicit user approval, through the heartbeat consumer wrapper
 python3 scripts/agent_heartbeat_consumer_example.py \
   --sink-command '<host-agent-deliver-command>' \
-  --delivery-log runs/<run_id>/agent_delivery_log.jsonl \
+  --delivery-log ~/.youdao-notes-export/runs/<run_id>/agent_delivery_log.jsonl \
   -- \
   python3 scripts/youdao_export_all.py run-groups \
-    --config export_config.yaml \
-    --run-dir runs/<run_id> \
+    --config "$YOUDAO_EXPORT_CONFIG" \
+    --run-dir ~/.youdao-notes-export/runs/<run_id> \
     --allow-cloud-mutation
 
 # 9. Verify user-visible heartbeat delivery, not only runner logs
 python3 - <<'PY'
 from pathlib import Path
-log = Path('runs/<run_id>/agent_delivery_log.jsonl')
+log = Path('~/.youdao-notes-export/runs/<run_id>/agent_delivery_log.jsonl').expanduser()
 if not log.exists() or log.stat().st_size == 0:
     raise SystemExit('missing agent-visible delivery log')
 print(log.read_text(encoding='utf-8').splitlines()[-1])
 PY
 
 # 10. Final cleanup/audit
-python3 scripts/youdao_export_all.py cleanup-renames --config export_config.yaml --run-dir runs/<run_id> --allow-cloud-mutation
-python3 scripts/youdao_export_all.py audit --config export_config.yaml --run-dir runs/<run_id>
+python3 scripts/youdao_export_all.py cleanup-renames --config "$YOUDAO_EXPORT_CONFIG" --run-dir ~/.youdao-notes-export/runs/<run_id> --allow-cloud-mutation
+python3 scripts/youdao_export_all.py audit --config "$YOUDAO_EXPORT_CONFIG" --run-dir ~/.youdao-notes-export/runs/<run_id>
 ```
 
 ### Agent heartbeat handling
@@ -382,11 +367,11 @@ A calling agent should forward compact summaries to the current user channel. Th
 ```bash
 python3 scripts/agent_heartbeat_consumer_example.py \
   --sink-command '<host-agent-deliver-command>' \
-  --delivery-log runs/<run_id>/agent_delivery_log.jsonl \
+  --delivery-log ~/.youdao-notes-export/runs/<run_id>/agent_delivery_log.jsonl \
   -- \
   python3 scripts/youdao_export_all.py run-groups \
-    --config export_config.yaml \
-    --run-dir runs/<run_id> \
+    --config "$YOUDAO_EXPORT_CONFIG" \
+    --run-dir ~/.youdao-notes-export/runs/<run_id> \
     --allow-cloud-mutation
 ```
 
@@ -409,14 +394,6 @@ A release or third-party-agent validation is incomplete unless `agent_delivery_l
 
 Do not hold the active chat turn open with long blocking waits just to watch progress. Prefer background process + short polls/watcher/cron/gateway delivery.
 
-After changing supervisor/delivery behavior, run:
-
-```bash
-python3 scripts/verify_supervisor_contract.py
-```
-
-The probe creates only temporary files under `/tmp` and verifies foreground child stdout consumption, `progress.json` polling, stdout-only `delivered=false`, sink success/failure records, environment/config sink discovery, `--check-delivery`, and delivery-required fail-closed behavior.
-
 ## Browser workflow
 
 The verified workflow is visible Playwright with a persistent profile. The user scans the Youdao QR login once, then the export runner reuses the profile.
@@ -427,12 +404,12 @@ If converted copies such as `X(1).note` appear, they are not automatically treat
 
 ## Output
 
-A run writes to `runs/<run_id>/` with inventory, immutable groups, result ledgers, failure ledgers, progress, journals, screenshots when applicable, and final audit.
+A run writes to `~/.youdao-notes-export/runs/<run_id>/` with inventory, immutable groups, result ledgers, failure ledgers, progress, journals, screenshots when applicable, and final audit.
 
 Typical layout:
 
 ```text
-runs/<run_id>/
+~/.youdao-notes-export/runs/<run_id>/
   inventory.jsonl
   inventory_attempts.jsonl
   groups/group_001.json
@@ -444,7 +421,7 @@ runs/<run_id>/
   final_audit.json
 ```
 
-Do not publish or share local `runs/` directories without reviewing them. They may contain fileIds, local paths, screenshots, metadata, and redacted-but-still-private operational context.
+Do not publish or share local run-output directories without reviewing them. They may contain fileIds, local paths, screenshots, metadata, and redacted-but-still-private operational context.
 
 ## Safety
 
@@ -471,7 +448,7 @@ Preflight before a notification-sensitive long run:
 
 ```bash
 python3 scripts/agent_heartbeat_consumer_example.py \
-  --config export_config.yaml \
+  --config "$YOUDAO_EXPORT_CONFIG" \
   --check-delivery
 ```
 
@@ -479,7 +456,7 @@ For tests that claim user-visible notification, fail closed when no sink is avai
 
 ```bash
 python3 scripts/agent_heartbeat_consumer_example.py \
-  --config export_config.yaml \
+  --config "$YOUDAO_EXPORT_CONFIG" \
   --delivery-required \
   --check-delivery
 ```
@@ -517,11 +494,11 @@ Supported supervisor patterns:
    ```bash
    python3 scripts/agent_heartbeat_consumer_example.py \
      --sink-command '<host-agent-deliver-command>' \
-     --delivery-log runs/<run_id>/agent_delivery_log.jsonl \
+     --delivery-log ~/.youdao-notes-export/runs/<run_id>/agent_delivery_log.jsonl \
      -- \
      python3 scripts/youdao_export_all.py run-groups \
-       --config export_config.yaml \
-       --run-dir runs/<run_id> \
+       --config "$YOUDAO_EXPORT_CONFIG" \
+       --run-dir ~/.youdao-notes-export/runs/<run_id> \
        --allow-cloud-mutation
    ```
 
@@ -531,10 +508,10 @@ Supported supervisor patterns:
 
    ```bash
    python3 scripts/agent_heartbeat_consumer_example.py \
-     --poll-progress runs/<run_id>/progress.json \
+     --poll-progress ~/.youdao-notes-export/runs/<run_id>/progress.json \
      --poll-interval 30 \
      --sink-command '<host-agent-deliver-command>' \
-     --delivery-log runs/<run_id>/agent_delivery_log.jsonl
+     --delivery-log ~/.youdao-notes-export/runs/<run_id>/agent_delivery_log.jsonl
    ```
 
 3. **External scheduler / watcher**
@@ -548,6 +525,24 @@ Delivery log requirements:
 - delivery failures must include the error and fallback action.
 
 This is the core release gate for agent-visible progress. Runner heartbeat and local logs are necessary, but not sufficient.
+
+### Local outbox sink for integration tests
+
+For local/CI validation, this package includes a channel-neutral host sink example:
+
+```bash
+python3 scripts/local_outbox_delivery_sink.py --outbox /tmp/youdao-delivery-outbox.jsonl
+```
+
+Use it through discovery or `--sink-command`:
+
+```bash
+export AGENT_DELIVERY_COMMAND="python3 scripts/local_outbox_delivery_sink.py --outbox /tmp/youdao-delivery-outbox.jsonl"
+python3 scripts/agent_heartbeat_consumer_example.py \
+  --check-delivery
+```
+
+Then run a heartbeat/supervisor command normally. Successful records will have `delivered=true`, and the outbox file will contain the accepted summaries. This proves the skill can discover and call a host sink end-to-end. It does **not** prove delivery to WeChat/Telegram/Slack/etc.; real platform delivery still belongs to the host agent's own sink command.
 
 ## Publishing hygiene
 
@@ -577,51 +572,4 @@ config.resolved.*
 *.log
 screenshots/
 .browser-profile/
-```
-
-## Publish-ready host notification contract
-
-This skill is channel-neutral. It does not know how to send WeChat, Telegram, Slack, Discord, email, or any other platform message by itself. Instead, the host AI agent must provide a delivery command that follows this contract:
-
-```bash
-# The command receives one compact progress summary on stdin.
-# Exit 0 only after the user-visible message is actually accepted by the host channel.
-# Exit non-zero on failure and write a concise error to stderr.
-agent-deliver-current-user < stdin
-```
-
-The supervisor discovers the command in this order:
-
-1. `--sink-command <command>`
-2. `YOUDAO_EXPORT_DELIVERY_COMMAND`
-3. `AGENT_DELIVERY_COMMAND`
-4. `HERMES_DELIVERY_COMMAND`
-5. `delivery_command:` in config
-
-If `delivery_required=true` / `--delivery-required` is set and no sink is available, the supervisor must fail closed before starting long work. A user-visible notification test is invalid unless delivery is required and `agent_delivery_log.jsonl` contains `delivered=true` for the expected events.
-
-### Per-group notification rule
-
-For long `run-groups` jobs, every `group-complete` event must trigger one delivery attempt. Do not silently merge multiple completed groups into one user-visible update. If the host channel rate-limits messages, the host sink should pace/retry/back off while preserving the one-group-one-attempt semantics and recording failures in `agent_delivery_log.jsonl`.
-
-Recommended host-agent flow:
-
-```bash
-export AGENT_DELIVERY_COMMAND="agent-deliver-current-user"
-python3 scripts/agent_heartbeat_consumer_example.py --check-delivery --delivery-required
-python3 scripts/agent_heartbeat_consumer_example.py \
-  --delivery-required \
-  --delivery-log runs/<run_id>/agent_delivery_log.jsonl \
-  -- \
-  python3 scripts/youdao_export_all.py run-groups --run-dir runs/<run_id> --allow-cloud-mutation
-```
-
-For detached/background jobs, run the supervisor in polling mode instead:
-
-```bash
-python3 scripts/agent_heartbeat_consumer_example.py \
-  --poll-progress runs/<run_id>/progress.json \
-  --poll-interval 30 \
-  --delivery-required \
-  --delivery-log runs/<run_id>/agent_delivery_log.jsonl
 ```

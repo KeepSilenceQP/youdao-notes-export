@@ -30,7 +30,7 @@ except Exception:  # pragma: no cover
 DEFAULT_CONFIG = {
     "python_bin": "python3",
     "cli_path": "youdaonote",
-    "output_root": "./runs",
+    "output_root": "~/.youdao-notes-export/runs",
     "browser_profile_dir": "~/.youdao-notes-export/browser-profile",
     "batch_size": 10,
     "inventory_max_attempts": 3,
@@ -831,9 +831,6 @@ def inventory(args: argparse.Namespace) -> int:
         emit_heartbeat(run_dir, "inventory-start", phase="inventory", attempt=attempt, attempts_total=max_attempts, paused=False)
         try:
             summary = inventory_attempt(args, cfg, run_dir, tmp_path, attempt)
-            # A scoped inventory may legitimately match zero notes. Keep the
-            # atomic tmp -> final contract even when no rows were appended.
-            tmp_path.touch(exist_ok=True)
             tmp_path.replace(out_path)
             append_jsonl(attempts_path, {"attempt": attempt, "status": "success", "summary": summary, "timestamp": now()})
             update_progress(run_dir, run_id=run_dir.name, phase="inventory-complete", attempt=attempt, inventory_count=summary["count"], inventory=str(out_path), paused=False, **{k: v for k, v in summary.items() if k != "count"})
