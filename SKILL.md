@@ -53,7 +53,7 @@ Portable configuration inputs:
 | --- | --- | --- | --- |
 | Python interpreter for runner/browser automation | `python_bin` | `YOUDAO_EXPORT_PYTHON_BIN` | `python3` |
 | Youdao CLI command/path | `cli_path` | `YOUDAO_EXPORT_CLI` | `youdaonote` |
-| Local run output root | `output_root` | `YOUDAO_EXPORT_OUTPUT_ROOT` | `./runs` |
+| Local run output root | `output_root` | `YOUDAO_EXPORT_OUTPUT_ROOT` | `~/.youdao-notes-export/runs` |
 | Persistent browser profile directory | `browser_profile_dir` | `YOUDAO_EXPORT_BROWSER_PROFILE_DIR` | `~/.youdao-notes-export/browser-profile` |
 | Group size | `batch_size` | `YOUDAO_EXPORT_BATCH_SIZE` | `10` |
 | Inventory retry attempts | `inventory_max_attempts` | `YOUDAO_EXPORT_INVENTORY_MAX_ATTEMPTS` | `3` |
@@ -62,10 +62,29 @@ Portable configuration inputs:
 | Host delivery command | `delivery_command` | `YOUDAO_EXPORT_DELIVERY_COMMAND` / `AGENT_DELIVERY_COMMAND` / `HERMES_DELIVERY_COMMAND` | unset |
 | Require delivery sink | `delivery_required` | `YOUDAO_EXPORT_DELIVERY_REQUIRED` / `AGENT_DELIVERY_REQUIRED` / `HERMES_DELIVERY_REQUIRED` | `false` |
 
+Recommended local paths:
+
+- Skill package: source/docs/templates only.
+- User config: `~/.config/youdao-notes-export/export_config.yaml`.
+- Runtime artifacts: `~/.youdao-notes-export/runs/`.
+- Persistent browser profile: `~/.youdao-notes-export/browser-profile`.
+
 Recommended dependency check:
 
+Qin Peng's local canonical browser-use/Playwright interpreter is:
+
+```text
+/Users/bytedance/.hermes/tools/browser-use/.venv/bin/python
+```
+
+For local Youdao export runs on Qin Peng's Mac, prefer setting:
+
 ```bash
-python3 scripts/check_env.py --config export_config.yaml
+export YOUDAO_EXPORT_PYTHON_BIN=/Users/bytedance/.hermes/tools/browser-use/.venv/bin/python
+```
+
+```bash
+python3 scripts/check_env.py --config ~/.config/youdao-notes-export/export_config.yaml
 ```
 
 The checker reports missing dependencies and install hints, but never installs anything. If dependencies are missing, install them explicitly, for example:
@@ -98,7 +117,7 @@ Use fixed immutable groups, isolated result files, and resumable ledgers.
 Recommended run layout:
 
 ```text
-runs/<run_id>/
+~/.youdao-notes-export/runs/<run_id>/
   config.resolved.yaml
   inventory.jsonl
   groups/group_001.json
@@ -115,7 +134,7 @@ runs/<run_id>/
   final_audit.json
 ```
 
-Run-id/path rule: pass a **bare run id** to commands that expect `--run-id`. Do not pass `runs/<id>` unless the command explicitly expects a path; otherwise some implementations may create nested `runs/runs/<id>`. For later phases, prefer the emitted `run_dir` path from the prior command output.
+Run-id/path rule: pass a **bare run id** to commands that expect `--run-id`. Do not pass a full output-root path such as `~/.youdao-notes-export/runs/<id>` unless the command explicitly expects `--run-dir`; otherwise some implementations may create nested output paths. For later phases, prefer the emitted `run_dir` path from the prior command output.
 
 Batch rules:
 
@@ -235,9 +254,18 @@ The supervisor supports host sink discovery without binding the skill to any pla
 
 Delivery can be required by `--delivery-required`, `YOUDAO_EXPORT_DELIVERY_REQUIRED=true`, `AGENT_DELIVERY_REQUIRED=true`, `HERMES_DELIVERY_REQUIRED=true`, or config key `delivery_required: true`. When required and no sink is discovered, the supervisor must fail closed before launching or polling a long task.
 
-Use `python3 scripts/agent_heartbeat_consumer_example.py --config export_config.yaml --check-delivery` as preflight. For user-visible notification tests, set delivery required; otherwise the run may only prove local observation, not actual user notification.
+Use `python3 scripts/agent_heartbeat_consumer_example.py --config ~/.config/youdao-notes-export/export_config.yaml --check-delivery` as preflight. For user-visible notification tests, set delivery required; otherwise the run may only prove local observation, not actual user notification.
 
 Host command contract: receive one compact summary on stdin; exit 0 only after the host platform/agent accepted/sent the message; exit non-zero with an error reason when delivery failed. Real platform delivery is owned by the host agent and cannot be universally verified by this public skill.
+
+### Per-group notification rule
+
+For long `run-groups` jobs, every `group-complete` event must trigger one delivery attempt. Do not silently merge multiple completed groups into one user-visible update. If the host channel rate-limits messages, the host sink should pace/retry/back off while preserving the one-group-one-attempt semantics and recording failures in `agent_delivery_log.jsonl`. A notification validation is not complete unless a real host sink has been attached and expected `group-complete` records are `delivered=true`.
+
+When testing this class of skill, validate both layers:
+
+1. **Skill progress layer**: runner/group files and `agent_delivery_log.jsonl` record each group independently.
+2. **Host-agent delivery layer**: an external AI agent or host bridge reads the README/SKILL contract, provides `AGENT_DELIVERY_COMMAND`/`--sink-command`, and proves user-visible delivery by successful host-sink exit codes. Local file/outbox sinks may be useful as unit probes, but they are not evidence that a user received progress messages.
 
 ## CLI rules
 
@@ -271,6 +299,8 @@ Keep inventory intentionally simple. In practice this phase has few edge cases, 
 Only pause inventory for issues the user must fix, such as login/session expiry, missing CLI/configuration, unwritable local output, or repeated clean retries that fail in the same phase. Do not ask the user to handle transient network/service/page errors that can be self-closed by a clean retry.
 
 For full exports, recursive inventory is the default. For controlled validation runs, keep the same runner chain but scope the `inventory` phase instead of hand-writing groups. Use `--search-keyword <keyword>` plus `--title-regex <full-match-regex>` to collect only the prepared fixture notes, then continue with `plan-groups -> run-groups -> audit`. This avoids full-account traversal timeouts while still testing the package path end-to-end.
+
+Zero-result scoped inventory is a valid no-mutation smoke path and must exit cleanly. If a runner writes only `inventory.tmp.jsonl` on success and then renames it, ensure the zero-result case still creates an empty tmp file before rename; otherwise a harmless no-match smoke can fail with `FileNotFoundError: inventory.tmp.jsonl -> inventory.jsonl`. Classify that as a runner boundary bug, not a browser-use/Playwright migration failure.
 
 Important pitfall: a broad `youdaonote search <keyword>` result can be incomplete even when exact fixture titles exist. If expected-count validation fails and the user says the missing documents are present, do not conclude they are absent. Run exact-title searches such as `youdaonote search 'test3.note'`, and when the fixture parent folder is known, prefer `youdaonote list -f <parentId>` as the authoritative read-only source because it verifies all sibling fixture names and provides the parentId needed by browser upgrade. Only proceed to mutation after the corrected inventory count equals the expected count. See `references/scoped-search-parent-list-fallback-2026-05-05.md`.
 
@@ -393,7 +423,12 @@ Before claiming this skill/script package is GitHub-ready or install-and-use, ve
 - A small end-to-end dry-run and at least one controlled legacy-note upgrade sample have been run after packaging changes.
 - Runner stdout/log heartbeat has been verified, not just `progress.json`: run-groups start, item/group completion, run completion, cleanup completion, and audit completion should each emit single-line JSON heartbeat events that a calling agent can consume.
 - User-visible heartbeat delivery has been verified through `scripts/agent_heartbeat_consumer_example.py --sink-command <host-deliver-command> --delivery-log ...` or an equivalent host-agent consumer: every `group-complete`, `run-groups-complete`, `audit-complete`, pause/error, and process exit must appear in `agent_delivery_log.jsonl` or the host delivery record with `delivered=true`; stdout-only records are observation-only and not sufficient for chat/agent platforms.
+- After changing supervisor/delivery behavior, run the no-cloud probe `python3 scripts/verify_supervisor_contract.py`; it must prove child-stdout and progress-polling modes, stdout-only `delivered=false`, sink success `delivered=true`, sink failure `delivered=false` with error, env/config sink discovery, `--check-delivery`, and `delivery_required` fail-closed before child launch.
 - The final audit must prove that any remaining non-exported items are policy skips or source-note problems, not runner omissions.
+
+## Historical cleanup after a completed export
+
+When Qin Peng wants to remove old temporary Youdao export files, do not delete historical `conversion_*` run directories directly. First build a self-contained clean package from the final value-filter candidate list by copying every candidate's full `raw_path` into a new `raw/` directory, copying value-filter outputs and gbrain reingest pages, preserving small audit ledgers/residue, and writing `manifest.json`/`manifest.jsonl` with newly computed `clean_sha256`. Verify the clean package independently, then move old run directories into a `.cleanup_trash_YYYYMMDD/` staging directory, verify again, and only then delete the trash. See `references/historical-export-cleanup-clean-package-2026-05-11.md` for the exact counts, layout, pitfalls, and deletion set from the practiced cleanup.
 
 ## Final audit checklist
 
@@ -418,41 +453,45 @@ A run is complete only when:
   - source-note unavailable/corrupt;
   - manual-review name/content conflicts;
   - final suffix cleanup results.
+- For Qin Peng's historical 2026-05 export, never use the initial `20260502-224831/report.json` as the final completeness denominator by itself. It recorded only the first direct-read phase (`notes_read=29`) while later conversion/retry runs produced the real readable corpus. Cross-check raw files, state ledgers, and the value-filter corpus; see `youdao-notes-to-gbrain` reference `references/youdao-export-completeness-audit-from-value-corpus-2026-05-11.md` for the compact audit counts and method.
 
 ## Recommended commands
 
 ```bash
 # 1. Copy and edit local config, or provide YOUDAO_EXPORT_* environment variables.
-cp templates/export_config.example.yaml export_config.yaml
+export YOUDAO_EXPORT_CONFIG="$HOME/.config/youdao-notes-export/export_config.yaml"
+mkdir -p ~/.config/youdao-notes-export
+cp templates/export_config.example.yaml "$YOUDAO_EXPORT_CONFIG"
 
 # 2. Check dependencies. This reports missing pieces but does not install them.
-python3 scripts/check_env.py --config export_config.yaml
+python3 scripts/check_env.py --config "$YOUDAO_EXPORT_CONFIG"
 
 # 3. Optional remote CLI check.
-python3 scripts/check_env.py --config export_config.yaml --remote
+python3 scripts/check_env.py --config "$YOUDAO_EXPORT_CONFIG" --remote
 
 # 4. Standard flow.
-python3 scripts/youdao_export_all.py health --config export_config.yaml
-python3 scripts/youdao_export_all.py browser-login --config export_config.yaml
-python3 scripts/youdao_export_all.py inventory --config export_config.yaml
+python3 scripts/youdao_export_all.py health --config "$YOUDAO_EXPORT_CONFIG"
+python3 scripts/youdao_export_all.py browser-login --config "$YOUDAO_EXPORT_CONFIG"
+python3 scripts/youdao_export_all.py inventory --config "$YOUDAO_EXPORT_CONFIG"
 
 # Controlled fixture validation can scope inventory while preserving the full chain.
 # Use a bare run id with --run-id; use the emitted run_dir path for later phases.
-python3 scripts/youdao_export_all.py inventory --config export_config.yaml --run-id <run_id> --search-keyword test --title-regex 'test([1-9]|10|11)\.note'
-python3 scripts/youdao_export_all.py plan-groups --config export_config.yaml --run-dir runs/<run_id> --batch-size 10
+python3 scripts/youdao_export_all.py inventory --config "$YOUDAO_EXPORT_CONFIG" --run-id <run_id> --search-keyword test --title-regex 'test([1-9]|10|11)\.note'
+python3 scripts/youdao_export_all.py plan-groups --config "$YOUDAO_EXPORT_CONFIG" --run-dir ~/.youdao-notes-export/runs/<run_id> --batch-size 10
 python3 scripts/agent_heartbeat_consumer_example.py \
-  --delivery-log runs/<run_id>/agent_delivery_log.jsonl \
+  --sink-command <host-deliver-command> \
+  --delivery-log ~/.youdao-notes-export/runs/<run_id>/agent_delivery_log.jsonl \
   -- \
   python3 scripts/youdao_export_all.py run-groups \
-    --config export_config.yaml \
-    --run-dir runs/<run_id> \
+    --config "$YOUDAO_EXPORT_CONFIG" \
+    --run-dir ~/.youdao-notes-export/runs/<run_id> \
     --allow-cloud-mutation
-python3 scripts/youdao_export_all.py resume --config export_config.yaml --run-dir runs/<run_id> --allow-cloud-mutation
-python3 scripts/youdao_export_all.py cleanup-renames --config export_config.yaml --run-dir runs/<run_id> --allow-cloud-mutation
-python3 scripts/youdao_export_all.py audit --config export_config.yaml --run-dir runs/<run_id>
+python3 scripts/youdao_export_all.py resume --config "$YOUDAO_EXPORT_CONFIG" --run-dir ~/.youdao-notes-export/runs/<run_id> --allow-cloud-mutation
+python3 scripts/youdao_export_all.py cleanup-renames --config "$YOUDAO_EXPORT_CONFIG" --run-dir ~/.youdao-notes-export/runs/<run_id> --allow-cloud-mutation
+python3 scripts/youdao_export_all.py audit --config "$YOUDAO_EXPORT_CONFIG" --run-dir ~/.youdao-notes-export/runs/<run_id>
 python3 - <<'PY'
 from pathlib import Path
-log = Path('runs/<run_id>/agent_delivery_log.jsonl')
+log = Path('~/.youdao-notes-export/runs/<run_id>/agent_delivery_log.jsonl').expanduser()
 if not log.exists() or log.stat().st_size == 0:
     raise SystemExit('missing agent-visible delivery log')
 PY
@@ -480,7 +519,11 @@ PY
 - `references/scoped-search-parent-list-fallback-2026-05-05.md` — controlled fixture lesson: broad `youdaonote search <keyword>` can miss existing exact titles; when expected-count fails, verify with exact-title search and authoritative parent-folder `list -f <parentId>` before mutation.
 - `references/final-agent-install-contract-verification-2026-05-05.md` — final installability contract: README/SKILL/checker/runner must share the same `YOUDAO_EXPORT_*` env surface; Playwright commands must delegate to configured `python_bin`; verify with a fake-CLI no-mutation contract test.
 - `references/agent-visible-heartbeat-delivery-gate-2026-05-05.md` — progress-sync hardening lesson: runner stdout heartbeat is not enough; long runs must use `agent_heartbeat_consumer_example.py` or an equivalent delivery sink with `agent_delivery_log.jsonl` evidence.
-- `references/host-delivery-discovery-contract-2026-05-05.md` — host delivery discovery/fail-closed contract: CLI/env/config sink lookup, `--check-delivery`, `delivery_required`, fake sink verification, and third-party platform boundary.
+- `references/host-delivery-discovery-contract-2026-05-05.md` — host delivery discovery/fail-closed contract: CLI/env/config sink lookup, `--check-delivery`, `delivery_required`, fake sink verification, and truthful `delivered=true/false` semantics. Fake/local sinks only verify the contract; they do not prove user-visible delivery.
+- `references/release-supervisor-host-sink-lessons-2026-05-05.md` — release-hardening lessons for two-layer progress reporting, per-group host-sink delivery, third-party-agent README validation, and packaging hygiene.
+- `references/host-agent-progress-delivery-validation-2026-05-06.md` — clarified two-layer validation rule: durable per-group progress records plus a real host-agent sink; local outbox/file sinks are not user-delivery evidence; every `group-complete` requires one delivery attempt.
+- `references/supervisor-contract-batch1-real-fixture-2026-05-05.md` — real three-note fixture validation of the generic supervisor contract: batch size 1 produced one `group-complete` event per note; stdout-only records remained `delivered=false` because no host sink was attached.
+- `references/calling-agent-supervisor-contract-2026-05-05.md` — session-specific supervisor contract: public skills should require the calling/host agent to actively consume stdout or poll `progress.json`, deliver through a host-owned sink, and record `delivered=true/false` without binding the skill to WeChat/Telegram/Slack/etc.
 
 ## Included scripts
 
@@ -488,51 +531,5 @@ PY
 - `scripts/youdao_export_all.py` — unified orchestration entry.
 - `scripts/youdao_browser_upgrade.py` — verified visible Playwright upgrade engine derived from the practiced conversion runner.
 - `scripts/youdao_progress_watch.py` — compact heartbeat/progress reader.
-- `scripts/agent_heartbeat_consumer_example.py` — channel-neutral example wrapper that consumes runner JSONL heartbeat and prints compact summaries; host agents can replace the print sink with WeChat/Telegram/Slack/etc. delivery without putting platform credentials in the skill.
-
-## Publish-ready host notification contract
-
-This skill is channel-neutral. It does not know how to send WeChat, Telegram, Slack, Discord, email, or any other platform message by itself. Instead, the host AI agent must provide a delivery command that follows this contract:
-
-```bash
-# The command receives one compact progress summary on stdin.
-# Exit 0 only after the user-visible message is actually accepted by the host channel.
-# Exit non-zero on failure and write a concise error to stderr.
-agent-deliver-current-user < stdin
-```
-
-The supervisor discovers the command in this order:
-
-1. `--sink-command <command>`
-2. `YOUDAO_EXPORT_DELIVERY_COMMAND`
-3. `AGENT_DELIVERY_COMMAND`
-4. `HERMES_DELIVERY_COMMAND`
-5. `delivery_command:` in config
-
-If `delivery_required=true` / `--delivery-required` is set and no sink is available, the supervisor must fail closed before starting long work. A user-visible notification test is invalid unless delivery is required and `agent_delivery_log.jsonl` contains `delivered=true` for the expected events.
-
-### Per-group notification rule
-
-For long `run-groups` jobs, every `group-complete` event must trigger one delivery attempt. Do not silently merge multiple completed groups into one user-visible update. If the host channel rate-limits messages, the host sink should pace/retry/back off while preserving the one-group-one-attempt semantics and recording failures in `agent_delivery_log.jsonl`.
-
-Recommended host-agent flow:
-
-```bash
-export AGENT_DELIVERY_COMMAND="agent-deliver-current-user"
-python3 scripts/agent_heartbeat_consumer_example.py --check-delivery --delivery-required
-python3 scripts/agent_heartbeat_consumer_example.py \
-  --delivery-required \
-  --delivery-log runs/<run_id>/agent_delivery_log.jsonl \
-  -- \
-  python3 scripts/youdao_export_all.py run-groups --run-dir runs/<run_id> --allow-cloud-mutation
-```
-
-For detached/background jobs, run the supervisor in polling mode instead:
-
-```bash
-python3 scripts/agent_heartbeat_consumer_example.py \
-  --poll-progress runs/<run_id>/progress.json \
-  --poll-interval 30 \
-  --delivery-required \
-  --delivery-log runs/<run_id>/agent_delivery_log.jsonl
-```
+- `scripts/agent_heartbeat_consumer_example.py` — channel-neutral supervisor wrapper that can either consume runner JSONL heartbeat from a foreground child process or poll an existing run's `progress.json` via `--poll-progress`; it can call a real host delivery sink via `--sink-command`, records `delivered=true/false` in `agent_delivery_log.jsonl`, and treats default stdout output as observation-only rather than chat/user delivery evidence.
+- `scripts/verify_supervisor_contract.py` — no-cloud deterministic probe for the supervisor/delivery-discovery contract; verifies child stdout consumption, progress.json polling, stdout-only `delivered=false`, sink success `delivered=true`, sink failure recording, env/config sink discovery, `--check-delivery`, and `delivery_required` fail-closed before child launch.

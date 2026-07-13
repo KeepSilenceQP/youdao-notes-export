@@ -48,7 +48,7 @@ runner/checker 不会静默执行以下行为：
 配置优先级：
 
 ```text
-默认值 < export_config.yaml < YOUDAO_EXPORT_* 环境变量
+默认值 < 本地配置文件 < YOUDAO_EXPORT_* 环境变量
 ```
 
 常用环境变量：
@@ -57,12 +57,14 @@ runner/checker 不会静默执行以下行为：
 | --- | --- | --- | --- |
 | runner/浏览器自动化 Python | `python_bin` | `YOUDAO_EXPORT_PYTHON_BIN` | `python3` |
 | 有道 CLI 命令/路径 | `cli_path` | `YOUDAO_EXPORT_CLI` | `youdaonote` |
-| 本地运行输出根目录 | `output_root` | `YOUDAO_EXPORT_OUTPUT_ROOT` | `./runs` |
+| 本地运行输出根目录 | `output_root` | `YOUDAO_EXPORT_OUTPUT_ROOT` | `~/.youdao-notes-export/runs` |
 | 持久浏览器 profile | `browser_profile_dir` | `YOUDAO_EXPORT_BROWSER_PROFILE_DIR` | `~/.youdao-notes-export/browser-profile` |
 | group 大小 | `batch_size` | `YOUDAO_EXPORT_BATCH_SIZE` | `10` |
 | inventory 重试次数 | `inventory_max_attempts` | `YOUDAO_EXPORT_INVENTORY_MAX_ATTEMPTS` | `3` |
 | inventory 重试间隔 | `inventory_retry_delay_seconds` | `YOUDAO_EXPORT_INVENTORY_RETRY_DELAY_SECONDS` | `30` |
 | inventory heartbeat 间隔 | `inventory_heartbeat_seconds` | `YOUDAO_EXPORT_INVENTORY_HEARTBEAT_SECONDS` | `600` |
+| host 投递命令 | `delivery_command` | `YOUDAO_EXPORT_DELIVERY_COMMAND` / `AGENT_DELIVERY_COMMAND` / `HERMES_DELIVERY_COMMAND` | 未设置 |
+| 是否要求投递 sink | `delivery_required` | `YOUDAO_EXPORT_DELIVERY_REQUIRED` / `AGENT_DELIVERY_REQUIRED` / `HERMES_DELIVERY_REQUIRED` | `false` |
 
 ## 安装依赖
 
@@ -129,10 +131,12 @@ youdaonote check
 
 ## 配置
 
-复制模板：
+复制模板。把本机配置放在 skill/source package 外面：
 
 ```bash
-cp templates/export_config.example.yaml export_config.yaml
+mkdir -p ~/.config/youdao-notes-export
+cp templates/export_config.example.yaml ~/.config/youdao-notes-export/export_config.yaml
+export YOUDAO_EXPORT_CONFIG="$HOME/.config/youdao-notes-export/export_config.yaml"
 ```
 
 最小配置示例：
@@ -140,7 +144,7 @@ cp templates/export_config.example.yaml export_config.yaml
 ```yaml
 python_bin: python3
 cli_path: youdaonote
-output_root: ./runs
+output_root: ~/.youdao-notes-export/runs
 browser_profile_dir: ~/.youdao-notes-export/browser-profile
 batch_size: 10
 allow_cloud_mutation: false
@@ -154,7 +158,7 @@ inventory_heartbeat_seconds: 600
 ```bash
 export YOUDAO_EXPORT_PYTHON_BIN=python3
 export YOUDAO_EXPORT_CLI=/path/to/youdaonote
-export YOUDAO_EXPORT_OUTPUT_ROOT=./runs
+export YOUDAO_EXPORT_OUTPUT_ROOT="$HOME/.youdao-notes-export/runs"
 export YOUDAO_EXPORT_BROWSER_PROFILE_DIR="$HOME/.youdao-notes-export/browser-profile"
 export YOUDAO_EXPORT_BATCH_SIZE=10
 ```
@@ -164,7 +168,7 @@ export YOUDAO_EXPORT_BATCH_SIZE=10
 先运行 checker：
 
 ```bash
-python3 scripts/check_env.py --config export_config.yaml
+python3 scripts/check_env.py --config "$YOUDAO_EXPORT_CONFIG"
 ```
 
 它只输出 JSON 状态和提示，不安装任何东西。
@@ -181,8 +185,9 @@ python3 scripts/check_env.py --config export_config.yaml
 runner 健康检查：
 
 ```bash
-python3 scripts/youdao_export_all.py health --config export_config.yaml --dry-run
-python3 scripts/youdao_export_all.py health --config export_config.yaml
+python3 scripts/youdao_export_all.py health --config "$YOUDAO_EXPORT_CONFIG" --dry-run
+python3 scripts/youdao_export_all.py health --config "$YOUDAO_EXPORT_CONFIG"
+python3 scripts/verify_supervisor_contract.py
 ```
 
 `--dry-run` 不启动 Playwright 浏览器；非 dry-run 会验证所配置 Python 中 Playwright 可导入且 Chromium 可启动。
@@ -192,7 +197,7 @@ python3 scripts/youdao_export_all.py health --config export_config.yaml
 旧 `.note` 升级使用可见 Playwright 持久 profile。用户需要先登录一次：
 
 ```bash
-python3 scripts/youdao_export_all.py browser-login --config export_config.yaml
+python3 scripts/youdao_export_all.py browser-login --config "$YOUDAO_EXPORT_CONFIG"
 ```
 
 脚本会打开浏览器窗口，用户扫码/完成有道登录。profile 保存在 `browser_profile_dir`，后续运行复用。
@@ -204,8 +209,8 @@ python3 scripts/youdao_export_all.py browser-login --config export_config.yaml
 只读盘点和计划：
 
 ```bash
-python3 scripts/youdao_export_all.py inventory --config export_config.yaml --run-id <run_id>
-python3 scripts/youdao_export_all.py plan-groups --config export_config.yaml --run-dir runs/<run_id> --batch-size 10
+python3 scripts/youdao_export_all.py inventory --config "$YOUDAO_EXPORT_CONFIG" --run-id <run_id>
+python3 scripts/youdao_export_all.py plan-groups --config "$YOUDAO_EXPORT_CONFIG" --run-dir ~/.youdao-notes-export/runs/<run_id> --batch-size 10
 ```
 
 长时间 `run-groups` 必须通过 heartbeat consumer wrapper 或等价 supervisor 执行。除非 host agent 自己实现了 stdout/progress 消费和真实用户可见投递，否则不要直接运行长任务。
@@ -215,11 +220,11 @@ python3 scripts/youdao_export_all.py plan-groups --config export_config.yaml --r
 ```bash
 python3 scripts/agent_heartbeat_consumer_example.py \
   --sink-command '<host-agent-deliver-command>' \
-  --delivery-log runs/<run_id>/agent_delivery_log.jsonl \
+  --delivery-log ~/.youdao-notes-export/runs/<run_id>/agent_delivery_log.jsonl \
   -- \
   python3 scripts/youdao_export_all.py run-groups \
-    --config export_config.yaml \
-    --run-dir runs/<run_id>
+    --config "$YOUDAO_EXPORT_CONFIG" \
+    --run-dir ~/.youdao-notes-export/runs/<run_id>
 ```
 
 云端修改必须经过用户明确同意：
@@ -227,19 +232,19 @@ python3 scripts/agent_heartbeat_consumer_example.py \
 ```bash
 python3 scripts/agent_heartbeat_consumer_example.py \
   --sink-command '<host-agent-deliver-command>' \
-  --delivery-log runs/<run_id>/agent_delivery_log.jsonl \
+  --delivery-log ~/.youdao-notes-export/runs/<run_id>/agent_delivery_log.jsonl \
   -- \
   python3 scripts/youdao_export_all.py run-groups \
-    --config export_config.yaml \
-    --run-dir runs/<run_id> \
+    --config "$YOUDAO_EXPORT_CONFIG" \
+    --run-dir ~/.youdao-notes-export/runs/<run_id> \
     --allow-cloud-mutation
 ```
 
 清理和审计：
 
 ```bash
-python3 scripts/youdao_export_all.py cleanup-renames --config export_config.yaml --run-dir runs/<run_id> --allow-cloud-mutation
-python3 scripts/youdao_export_all.py audit --config export_config.yaml --run-dir runs/<run_id>
+python3 scripts/youdao_export_all.py cleanup-renames --config "$YOUDAO_EXPORT_CONFIG" --run-dir ~/.youdao-notes-export/runs/<run_id> --allow-cloud-mutation
+python3 scripts/youdao_export_all.py audit --config "$YOUDAO_EXPORT_CONFIG" --run-dir ~/.youdao-notes-export/runs/<run_id>
 ```
 
 默认不允许云端修改；必须显式传入 `--allow-cloud-mutation`。
@@ -286,7 +291,7 @@ supervisor 按顺序发现投递命令：
 
 ```bash
 python3 scripts/agent_heartbeat_consumer_example.py \
-  --config export_config.yaml \
+  --config "$YOUDAO_EXPORT_CONFIG" \
   --check-delivery
 ```
 
@@ -294,7 +299,7 @@ python3 scripts/agent_heartbeat_consumer_example.py \
 
 ```bash
 python3 scripts/agent_heartbeat_consumer_example.py \
-  --config export_config.yaml \
+  --config "$YOUDAO_EXPORT_CONFIG" \
   --delivery-required \
   --check-delivery
 ```
@@ -317,6 +322,20 @@ export AGENT_DELIVERY_REQUIRED=true
 
 如果 host 通道有限流，host sink 应该做 pacing/retry/backoff，但仍保留“一组一次投递尝试”的语义，并把失败写入 `agent_delivery_log.jsonl`。
 
+本地或 CI 契约测试可以使用 `scripts/local_outbox_delivery_sink.py` 作为假 host sink：
+
+```bash
+export AGENT_DELIVERY_COMMAND="python3 scripts/local_outbox_delivery_sink.py --outbox /tmp/youdao_delivery_outbox.jsonl"
+python3 scripts/agent_heartbeat_consumer_example.py \
+  --delivery-log ~/.youdao-notes-export/runs/<run_id>/agent_delivery_log.jsonl \
+  -- \
+  python3 scripts/youdao_export_all.py run-groups \
+    --config "$YOUDAO_EXPORT_CONFIG" \
+    --run-dir ~/.youdao-notes-export/runs/<run_id>
+```
+
+这只能证明 supervisor 能调用 sink 并记录 `delivered=true`，不能证明真实用户可见通道收到了消息。
+
 推荐 host-agent 流程：
 
 ```bash
@@ -324,19 +343,19 @@ export AGENT_DELIVERY_COMMAND="agent-deliver-current-user"
 python3 scripts/agent_heartbeat_consumer_example.py --check-delivery --delivery-required
 python3 scripts/agent_heartbeat_consumer_example.py \
   --delivery-required \
-  --delivery-log runs/<run_id>/agent_delivery_log.jsonl \
+  --delivery-log ~/.youdao-notes-export/runs/<run_id>/agent_delivery_log.jsonl \
   -- \
-  python3 scripts/youdao_export_all.py run-groups --run-dir runs/<run_id> --allow-cloud-mutation
+  python3 scripts/youdao_export_all.py run-groups --run-dir ~/.youdao-notes-export/runs/<run_id> --allow-cloud-mutation
 ```
 
 后台/脱离 stdout 的任务，使用 polling 模式：
 
 ```bash
 python3 scripts/agent_heartbeat_consumer_example.py \
-  --poll-progress runs/<run_id>/progress.json \
+  --poll-progress ~/.youdao-notes-export/runs/<run_id>/progress.json \
   --poll-interval 30 \
   --delivery-required \
-  --delivery-log runs/<run_id>/agent_delivery_log.jsonl
+  --delivery-log ~/.youdao-notes-export/runs/<run_id>/agent_delivery_log.jsonl
 ```
 
 `agent_delivery_log.jsonl` 语义：
@@ -347,12 +366,20 @@ python3 scripts/agent_heartbeat_consumer_example.py \
 
 stdout/log heartbeat 是必要信号，但不能单独算“用户收到通知”。
 
+修改 supervisor/delivery 行为后必须运行：
+
+```bash
+python3 scripts/verify_supervisor_contract.py
+```
+
+该探针只在 `/tmp` 下创建临时文件，不访问有道云笔记；它会验证前台子进程 stdout 消费、`progress.json` 轮询、stdout-only `delivered=false`、sink 成功/失败记录、env/config sink 发现、`--check-delivery` 和 delivery-required fail-closed 行为。
+
 ## 输出目录
 
-一次 run 写入 `runs/<run_id>/`：
+一次 run 写入 `~/.youdao-notes-export/runs/<run_id>/`：
 
 ```text
-runs/<run_id>/
+~/.youdao-notes-export/runs/<run_id>/
   inventory.jsonl
   inventory_attempts.jsonl
   groups/group_001.json
